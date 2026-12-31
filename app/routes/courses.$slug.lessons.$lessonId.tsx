@@ -35,6 +35,7 @@ import {
   calculateWatchProgress,
 } from "~/services/videoTrackingService";
 import {
+  getQuizById,
   getQuizByLessonId,
   getQuizWithQuestions,
   getBestAttempt,
@@ -343,6 +344,13 @@ export async function action({ params, request }: Route.ActionArgs) {
     throw data("You must be logged in", { status: 401 });
   }
 
+  // Access is checked against the course in the URL, so the lesson must be in it.
+  const lesson = getLessonById(lessonId);
+  const mod = lesson && getModuleById(lesson.moduleId);
+  if (!mod || mod.courseId !== course.id) {
+    throw data("Lesson not found in this course", { status: 404 });
+  }
+
   const formData = await request.formData();
   const intent = formData.get("intent");
 
@@ -413,20 +421,23 @@ export async function action({ params, request }: Route.ActionArgs) {
       throw data("You must be enrolled in this course.", { status: 403 });
     }
 
-    const lesson = getLessonById(lessonId);
-    const mod = lesson && getModuleById(lesson.moduleId);
-    if (!mod || mod.courseId !== course.id) {
-      throw data("Lesson not found in this course", { status: 404 });
-    }
-
     markLessonComplete(currentUserId, lessonId);
     return { success: true };
   }
 
   if (intent === "submit-quiz") {
+    const access = await requireContentAccess(request, course.id);
+    // Attempts count towards the course's pass rates, so only students make them.
+    if (!access.enrolled) {
+      throw data("You must be enrolled in this course.", { status: 403 });
+    }
+
     const quizId = Number(formData.get("quizId"));
     if (isNaN(quizId)) {
       throw data("Invalid quiz ID", { status: 400 });
+    }
+    if (getQuizById(quizId)?.lessonId !== lessonId) {
+      throw data("Quiz not found in this lesson", { status: 404 });
     }
 
     // Collect answers: form fields named "question-{questionId}" with value = optionId
