@@ -55,6 +55,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import {
   ArrowLeft,
   BookOpen,
+  ChartColumn,
   Clock,
   Eye,
   FileEdit,
@@ -1172,6 +1173,12 @@ export default function InstructorCourseEditor({
           <span className="text-xs text-muted-foreground">
             Slug: /courses/{course.slug}
           </span>
+          <Button variant="outline" size="sm" asChild>
+            <Link to={`/instructor/${course.id}/analytics`}>
+              <ChartColumn className="size-4" />
+              Analytics
+            </Link>
+          </Button>
         </div>
       </div>
 

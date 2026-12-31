@@ -1,10 +1,11 @@
-import { NavLink, Form } from "react-router";
+import { NavLink, Form, useLocation } from "react-router";
 import { useState, useEffect } from "react";
 import { cn } from "~/lib/utils";
 import { UserRole } from "~/db/schema";
 import { UserAvatar } from "~/components/user-avatar";
 import {
   BookOpen,
+  ChartColumn,
   LayoutDashboard,
   GraduationCap,
   MessageSquare,
@@ -68,6 +69,12 @@ const navItems: NavItem[] = [
     roles: [UserRole.Instructor],
   },
   {
+    label: "Analytics",
+    to: "/instructor/analytics",
+    icon: <ChartColumn className="size-4" />,
+    roles: [UserRole.Instructor],
+  },
+  {
     label: "Questions",
     to: "/instructor/questions",
     icon: <MessageSquare className="size-4" />,
@@ -99,12 +106,26 @@ function isVisible(item: NavItem, role: UserRole | null): boolean {
   return item.roles.includes(role);
 }
 
+/**
+ * The most specific item containing the current page, so that /instructor isn't
+ * also highlighted on /instructor/analytics.
+ */
+function findActiveItem(items: NavItem[], pathname: string) {
+  return items
+    .filter(({ to }) => pathname === to || pathname.startsWith(`${to}/`))
+    .sort((a, b) => b.to.length - a.to.length)[0];
+}
+
 export function Sidebar({
   currentUser,
   recentCourses = [],
   isTeamAdmin = false,
 }: SidebarProps) {
   const currentUserRole = currentUser?.role ?? null;
+  const visibleItems = navItems.filter((item) =>
+    isVisible(item, currentUserRole)
+  );
+  const activeItem = findActiveItem(visibleItems, useLocation().pathname);
   const [isDark, setIsDark] = useState(false);
 
   useEffect(() => {
@@ -129,25 +150,24 @@ export function Sidebar({
       </div>
 
       <nav className="flex-1 space-y-1 p-3">
-        {navItems
-          .filter((item) => isVisible(item, currentUserRole))
-          .map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              className={({ isActive }) =>
-                cn(
-                  "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
-                  isActive
-                    ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                    : "text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-                )
-              }
-            >
-              {item.icon}
-              {item.label}
-            </NavLink>
-          ))}
+        {visibleItems.map((item) => (
+          <NavLink
+            key={item.to}
+            to={item.to}
+            end={item !== activeItem}
+            className={({ isActive }) =>
+              cn(
+                "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
+                isActive
+                  ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                  : "text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+              )
+            }
+          >
+            {item.icon}
+            {item.label}
+          </NavLink>
+        ))}
         {isTeamAdmin && (
           <NavLink
             to="/team"
