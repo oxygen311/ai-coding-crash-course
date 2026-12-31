@@ -116,7 +116,7 @@ export function getScore(quizId: any, answers: any): any {
     const overallScore = totalQuestions > 0 ? totalCorrect / totalQuestions : 0;
 
     let passed = false;
-    if (overallScore > 0.7) {
+    if (overallScore >= quiz.passingScore) {
       passed = true;
     }
 
@@ -231,7 +231,7 @@ export function computeResult(
     }
 
     const scoreValue = total > 0 ? correct / total : 0;
-    const passed = scoreValue > 0.7;
+    const passed = scoreValue >= quiz.passingScore;
     const grade = calculateGrade(scoreValue);
 
     const attempt = db

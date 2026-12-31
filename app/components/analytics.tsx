@@ -1,6 +1,6 @@
-import { useId, type ReactNode } from "react";
+import { Fragment, useId, type ReactNode } from "react";
 import { isRouteErrorResponse, Link } from "react-router";
-import { AlertTriangle, Users } from "lucide-react";
+import { AlertTriangle, TrendingDown, Users } from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -16,7 +16,10 @@ import {
   ANALYTICS_BUCKETS,
   ANALYTICS_RANGE_LABELS,
   ANALYTICS_RANGES,
+  formatAverage,
   formatBucket,
+  formatCounts,
+  formatRate,
   formatRevenue,
   formatRevenueAxis,
   type AnalyticsRange,
@@ -37,8 +40,31 @@ interface AnalyticsFiguresProps {
     enrollments: number;
     revenue: number;
     unclaimedSeats: number;
+    finishRate: { completed: number; enrolled: number; rate: number | null };
     trend: TrendPoint[];
   };
+}
+
+interface QuizFigures {
+  id: number;
+  title: string;
+  lessonTitle: string;
+  passed: number;
+  attempted: number;
+  passRate: number | null;
+  averageAttempts: number | null;
+}
+
+interface LessonFigures {
+  id: number;
+  title: string;
+  moduleId: number;
+  moduleTitle: string;
+  completed: number;
+  eligible: number;
+  rate: number | null;
+  previousRate: number | null;
+  isLargestFall: boolean;
 }
 
 export function RangePicker({ range }: { range: AnalyticsRange }) {
@@ -179,12 +205,13 @@ function TrendChart({
 
 /** Headline totals followed by the two trend charts. */
 export function AnalyticsFigures({ range, figures }: AnalyticsFiguresProps) {
+  const { finishRate } = figures;
   const period =
     range === "all" ? "All time" : `Last ${ANALYTICS_RANGE_LABELS[range]}`;
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-6 sm:grid-cols-3">
+      <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
           label="Enrollments"
           period={period}
@@ -194,6 +221,15 @@ export function AnalyticsFigures({ range, figures }: AnalyticsFiguresProps) {
           label="Revenue"
           period={period}
           value={formatRevenue(figures.revenue)}
+        />
+        <StatCard
+          label="Finish rate"
+          period={
+            finishRate.rate === null
+              ? "All time"
+              : `${formatCounts(finishRate.completed, finishRate.enrolled)} · All time`
+          }
+          value={formatRate(finishRate.rate)}
         />
         <StatCard
           label="Unclaimed seats"
@@ -224,6 +260,158 @@ export function AnalyticsFigures({ range, figures }: AnalyticsFiguresProps) {
         />
       </div>
     </div>
+  );
+}
+
+/** Pass rate and average attempts for each quiz in a course. */
+export function QuizResults({ quizzes }: { quizzes: QuizFigures[] }) {
+  return (
+    <Card className="gap-4">
+      <CardHeader>
+        <h2 className="text-lg font-semibold">Quiz results</h2>
+        <p className="text-sm text-muted-foreground">
+          All time. Students who passed at least once, out of those who tried.
+        </p>
+      </CardHeader>
+      <CardContent>
+        {quizzes.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            This course has no quizzes yet. Add one to a lesson and its results
+            will show up here.
+          </p>
+        ) : (
+          <ul className="divide-y divide-border">
+            {quizzes.map((quiz) => (
+              <li
+                key={quiz.id}
+                className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 py-3 first:pt-0 last:pb-0"
+              >
+                <div className="min-w-0">
+                  <h3 className="text-sm font-medium">{quiz.title}</h3>
+                  <p className="text-xs text-muted-foreground">
+                    {quiz.lessonTitle}
+                  </p>
+                </div>
+                {quiz.passRate === null ? (
+                  <p className="text-sm text-muted-foreground">
+                    No data, not attempted yet
+                  </p>
+                ) : (
+                  <dl className="flex gap-6 text-sm tabular-nums">
+                    <div>
+                      <dt className="text-xs text-muted-foreground">
+                        Pass rate
+                      </dt>
+                      <dd>
+                        <span className="font-medium">
+                          {formatRate(quiz.passRate)}
+                        </span>{" "}
+                        <span className="text-muted-foreground">
+                          ({formatCounts(quiz.passed, quiz.attempted)})
+                        </span>
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-muted-foreground">
+                        Avg. attempts per student
+                      </dt>
+                      <dd className="font-medium">
+                        {formatAverage(quiz.averageAttempts)}
+                      </dd>
+                    </div>
+                  </dl>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Each lesson's completion share in course order, with the largest falls marked. */
+export function LessonDropOff({ lessons }: { lessons: LessonFigures[] }) {
+  return (
+    <Card className="gap-4">
+      <CardHeader>
+        <h2 className="text-lg font-semibold">Lesson drop-off</h2>
+        <p className="text-sm text-muted-foreground">
+          All time. Enrolled students who completed each lesson, leaving out
+          those who finished the course before the lesson was added. Up to three
+          of the largest falls from one lesson to the next are marked.
+        </p>
+      </CardHeader>
+      <CardContent>
+        {lessons.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            This course has no lessons yet. Add some and you&apos;ll see where
+            students stop.
+          </p>
+        ) : (
+          <ol className="space-y-3">
+            {lessons.map((lesson, index) => (
+              <Fragment key={lesson.id}>
+                {lesson.moduleId !== lessons[index - 1]?.moduleId && (
+                  <li className="pt-3 first:pt-0">
+                    <h3 className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
+                      {lesson.moduleTitle}
+                    </h3>
+                  </li>
+                )}
+                <li>
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-4 text-sm">
+                    <span className="min-w-0 wrap-anywhere">
+                      {lesson.title}
+                    </span>
+                    <span className="shrink-0 tabular-nums">
+                      <span
+                        className={
+                          lesson.rate === null
+                            ? "text-muted-foreground"
+                            : "font-medium"
+                        }
+                      >
+                        {formatRate(lesson.rate)}
+                      </span>
+                      {lesson.rate !== null && (
+                        <span className="text-muted-foreground">
+                          {" "}
+                          ({formatCounts(lesson.completed, lesson.eligible)})
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                  {lesson.rate !== null && (
+                    <div
+                      aria-hidden="true"
+                      className="mt-1 h-2 overflow-hidden rounded-full bg-muted"
+                    >
+                      <div
+                        className={cn(
+                          "h-full rounded-full",
+                          lesson.isLargestFall ? "bg-destructive" : "bg-chart-2"
+                        )}
+                        style={{ width: `${lesson.rate * 100}%` }}
+                      />
+                    </div>
+                  )}
+                  {lesson.isLargestFall && (
+                    <p className="mt-1 flex items-center gap-1 text-xs font-medium text-destructive">
+                      <TrendingDown
+                        aria-hidden="true"
+                        className="size-3.5 shrink-0"
+                      />
+                      Large drop, down from {formatRate(lesson.previousRate)}
+                    </p>
+                  )}
+                </li>
+              </Fragment>
+            ))}
+          </ol>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

@@ -54,6 +54,29 @@ export function formatRevenueAxis(cents: number): string {
   return revenueAxisFormat.format(cents / 100);
 }
 
+const rateFormat = new Intl.NumberFormat("en-US", {
+  style: "percent",
+  maximumFractionDigits: 1,
+});
+
+/** A 0-1 rate as "66.7%", or "No data" when there was nothing to divide by. */
+export function formatRate(rate: number | null): string {
+  return rate === null ? "No data" : rateFormat.format(rate);
+}
+
+/** The raw count behind a rate, e.g. "4 of 12". */
+export function formatCounts(part: number, whole: number): string {
+  return `${part.toLocaleString("en-US")} of ${whole.toLocaleString("en-US")}`;
+}
+
+const averageFormat = new Intl.NumberFormat("en-US", {
+  maximumFractionDigits: 1,
+});
+
+export function formatAverage(average: number | null): string {
+  return average === null ? "No data" : averageFormat.format(average);
+}
+
 const dayFormat = new Intl.DateTimeFormat("en-US", {
   month: "short",
   day: "numeric",

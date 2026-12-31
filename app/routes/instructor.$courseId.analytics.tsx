@@ -5,7 +5,9 @@ import type { Route } from "./+types/instructor.$courseId.analytics";
 import {
   AnalyticsError,
   AnalyticsFigures,
+  LessonDropOff,
   NoEnrollmentsNotice,
+  QuizResults,
   RangePicker,
 } from "~/components/analytics";
 import { requireStaff } from "~/lib/access.server";
@@ -22,7 +24,10 @@ export function meta({ loaderData }: Route.MetaArgs) {
   const title = loaderData?.course.title ?? "Course";
   return [
     { title: `Analytics: ${title} — Cadence` },
-    { name: "description", content: `Enrollments and revenue for ${title}` },
+    {
+      name: "description",
+      content: `How ${title} sells and how students do in it`,
+    },
   ];
 }
 
@@ -77,7 +82,7 @@ export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
         <div>
           <h1 className="text-3xl font-bold">Course Analytics</h1>
           <p className="mt-1 text-muted-foreground">
-            Enrollments and revenue for {course.title}
+            How {course.title} sells and how students do in it
           </p>
         </div>
         <RangePicker range={range} />
@@ -91,6 +96,11 @@ export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
       )}
 
       <AnalyticsFigures range={range} figures={analytics} />
+
+      <div className="mt-6 grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
+        <LessonDropOff lessons={analytics.lessons} />
+        <QuizResults quizzes={analytics.quizzes} />
+      </div>
     </div>
   );
 }

@@ -2,18 +2,31 @@ import {
   and,
   asc,
   count,
+  countDistinct,
   eq,
   gte,
   inArray,
   isNull,
   lte,
   min,
+  or,
   sql,
   sum,
   type SQL,
 } from "drizzle-orm";
 import { db } from "~/db";
-import { coupons, courses, enrollments, purchases } from "~/db/schema";
+import {
+  coupons,
+  courses,
+  enrollments,
+  lessonProgress,
+  LessonProgressStatus,
+  lessons,
+  modules,
+  purchases,
+  quizAttempts,
+  quizzes,
+} from "~/db/schema";
 import { ANALYTICS_BUCKETS, type AnalyticsRange } from "~/lib/analytics";
 
 // ─── Analytics Service ───
@@ -23,7 +36,17 @@ import { ANALYTICS_BUCKETS, type AnalyticsRange } from "~/lib/analytics";
 // - Revenue is the sum of purchases.amountPaid in cents, dated by createdAt. A
 //   team purchase is one row holding the full total, so never join purchases to
 //   coupons here: that would count it once per seat.
-// - Unclaimed seats are unredeemed coupons. They ignore the date range.
+// - Unclaimed seats are unredeemed coupons.
+// - Finish rate is students who completed the course ÷ enrolled students. Across
+//   courses it pools: someone in two courses counts once in each.
+// - Quiz pass rate is students with a passing attempt ÷ students with any
+//   attempt, going by the result stored with each attempt.
+// - Drop-off is the share of enrolled students who completed each lesson,
+//   leaving out those who completed the course before the lesson was created.
+//
+// Only enrolments and revenue follow the date range. Everything else is all time.
+// A rate with nothing to divide by is null, never 0. Nothing in the schema stops
+// duplicate enrolment or progress rows, so rates count distinct students.
 //
 // Timestamps are ISO-8601 UTC text, so they compare and slice as strings.
 // Uses positional parameters (project convention).
@@ -106,6 +129,36 @@ function bucketOf(
   }
 }
 
+/** The order students meet lessons in. Ids settle equal positions. */
+const courseOrder = [
+  asc(modules.position),
+  asc(modules.id),
+  asc(lessons.position),
+  asc(lessons.id),
+];
+
+function rateOf(part: number, whole: number): number | null {
+  return whole > 0 ? part / whole : null;
+}
+
+/**
+ * One row per student and course, however many enrolment rows they have, with
+ * the date they first completed it.
+ */
+function enrolledStudents(courseFilter: SQL) {
+  return db
+    .select({
+      courseId: enrollments.courseId,
+      userId: enrollments.userId,
+      completedAt: min(enrollments.completedAt).as("student_completed_at"),
+    })
+    .from(enrollments)
+    .innerJoin(courses, eq(enrollments.courseId, courses.id))
+    .where(courseFilter)
+    .groupBy(enrollments.courseId, enrollments.userId)
+    .as("enrolled_students");
+}
+
 /** Figures for every course matching `courseFilter`, separately and combined. */
 function analyticsFor(courseFilter: SQL, range: AnalyticsRange, now: Date) {
   const from = rangeStart(range, now);
@@ -164,6 +217,16 @@ function analyticsFor(courseFilter: SQL, range: AnalyticsRange, now: Date) {
     )
     .groupBy(coupons.courseId)
     .all();
+  const students = enrolledStudents(courseFilter);
+  const finishedByCourse = db
+    .select({
+      courseId: students.courseId,
+      enrolled: count(),
+      completed: count(students.completedAt),
+    })
+    .from(students)
+    .groupBy(students.courseId)
+    .all();
 
   const totalFor = (
     rows: { courseId: number; total: number }[],
@@ -204,19 +267,19 @@ function analyticsFor(courseFilter: SQL, range: AnalyticsRange, now: Date) {
       .map((row) => [row.start, row.total])
   );
 
-  const anyEnrollment = db
-    .select({ id: enrollments.id })
-    .from(enrollments)
-    .where(inArray(enrollments.courseId, courseIds))
-    .limit(1)
-    .get();
+  const finishRateOf = (rows: typeof finishedByCourse) => {
+    const completed = rows.reduce((total, row) => total + row.completed, 0);
+    const enrolled = rows.reduce((total, row) => total + row.enrolled, 0);
+    return { completed, enrolled, rate: rateOf(completed, enrolled) };
+  };
 
   return {
     enrollments: totalOf(enrolledByCourse),
     revenue: totalOf(paidByCourse),
     unclaimedSeats: totalOf(unclaimedByCourse),
     /** Whether anyone has ever enrolled, regardless of the range. */
-    hasEnrollments: anyEnrollment !== undefined,
+    hasEnrollments: finishedByCourse.length > 0,
+    finishRate: finishRateOf(finishedByCourse),
     trend: bucketStarts(range, trendFrom, now).map((start) => ({
       start,
       enrollments: enrolledByBucket.get(start) ?? 0,
@@ -227,8 +290,126 @@ function analyticsFor(courseFilter: SQL, range: AnalyticsRange, now: Date) {
       enrollments: totalFor(enrolledByCourse, course.id),
       revenue: totalFor(paidByCourse, course.id),
       unclaimedSeats: totalFor(unclaimedByCourse, course.id),
+      finishRate: finishRateOf(
+        finishedByCourse.filter((row) => row.courseId === course.id)
+      ),
     })),
   };
+}
+
+/** Pass rate and average attempts for each of a course's quizzes, in order. */
+function quizFigures(courseId: number) {
+  return db
+    .select({
+      id: quizzes.id,
+      title: quizzes.title,
+      lessonTitle: lessons.title,
+      passed: sql<number>`count(distinct case when ${quizAttempts.passed} then ${quizAttempts.userId} end)`,
+      attempted: countDistinct(quizAttempts.userId),
+      attempts: count(quizAttempts.id),
+    })
+    .from(quizzes)
+    .innerJoin(lessons, eq(quizzes.lessonId, lessons.id))
+    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .leftJoin(quizAttempts, eq(quizAttempts.quizId, quizzes.id))
+    .where(eq(modules.courseId, courseId))
+    .groupBy(quizzes.id)
+    .orderBy(...courseOrder, asc(quizzes.id))
+    .all()
+    .map(({ attempts, ...quiz }) => ({
+      ...quiz,
+      passRate: rateOf(quiz.passed, quiz.attempted),
+      averageAttempts: rateOf(attempts, quiz.attempted),
+    }));
+}
+
+const HIGHLIGHTED_FALLS = 3;
+
+/**
+ * Compares each lesson with the nearest earlier one that has a rate, across
+ * module boundaries, and marks the three largest falls. Equal falls go to the
+ * earlier lesson. The first lesson, rises and unchanged rates are never marked.
+ */
+function markLargestFalls<T extends { id: number; rate: number | null }>(
+  lessonRows: T[]
+) {
+  let lastRate: number | null = null;
+  const compared = lessonRows.map((lesson) => {
+    const previousRate = lastRate;
+    lastRate = lesson.rate ?? lastRate;
+    // Rounded so that floating point noise can't separate equal falls.
+    const fall =
+      previousRate === null || lesson.rate === null
+        ? 0
+        : Number((previousRate - lesson.rate).toFixed(9));
+    return { lesson, previousRate, fall };
+  });
+  const largest = new Set(
+    compared
+      .filter(({ fall }) => fall > 0)
+      .sort((a, b) => b.fall - a.fall)
+      .slice(0, HIGHLIGHTED_FALLS)
+      .map(({ lesson }) => lesson.id)
+  );
+
+  return compared.map(({ lesson, previousRate }) => ({
+    ...lesson,
+    previousRate,
+    isLargestFall: largest.has(lesson.id),
+  }));
+}
+
+/** The share of enrolled students who completed each lesson, in course order. */
+function lessonFigures(courseId: number) {
+  const students = enrolledStudents(eq(courses.id, courseId));
+  const completions = db
+    .selectDistinct({
+      userId: lessonProgress.userId,
+      lessonId: lessonProgress.lessonId,
+    })
+    .from(lessonProgress)
+    .where(eq(lessonProgress.status, LessonProgressStatus.Completed))
+    .as("completions");
+
+  const lessonRows = db
+    .select({
+      id: lessons.id,
+      title: lessons.title,
+      moduleId: modules.id,
+      moduleTitle: modules.title,
+      completed: count(completions.userId),
+      eligible: count(students.userId),
+    })
+    .from(lessons)
+    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .leftJoin(
+      students,
+      and(
+        eq(students.courseId, modules.courseId),
+        // Early finishers never had this lesson to do.
+        or(
+          isNull(students.completedAt),
+          gte(students.completedAt, lessons.createdAt)
+        )
+      )
+    )
+    .leftJoin(
+      completions,
+      and(
+        eq(completions.lessonId, lessons.id),
+        eq(completions.userId, students.userId)
+      )
+    )
+    .where(eq(modules.courseId, courseId))
+    .groupBy(lessons.id)
+    .orderBy(...courseOrder)
+    .all()
+    .map((lesson) => ({
+      ...lesson,
+      rate: rateOf(lesson.completed, lesson.eligible),
+    }));
+
+  return markLargestFalls(lessonRows);
 }
 
 export function getInstructorAnalytics(
@@ -249,5 +430,9 @@ export function getCourseAnalytics(
     range,
     now
   );
-  return figures;
+  return {
+    ...figures,
+    quizzes: quizFigures(courseId),
+    lessons: lessonFigures(courseId),
+  };
 }

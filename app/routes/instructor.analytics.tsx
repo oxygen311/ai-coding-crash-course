@@ -11,7 +11,12 @@ import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader } from "~/components/ui/card";
 import { CourseStatus, UserRole } from "~/db/schema";
 import { requireInstructorOrAdmin } from "~/lib/access.server";
-import { formatRevenue, parseAnalyticsRange } from "~/lib/analytics";
+import {
+  formatCounts,
+  formatRate,
+  formatRevenue,
+  parseAnalyticsRange,
+} from "~/lib/analytics";
 import { cn } from "~/lib/utils";
 import { getInstructorAnalytics } from "~/services/analyticsService";
 
@@ -20,7 +25,7 @@ export function meta() {
     { title: "Analytics — Cadence" },
     {
       name: "description",
-      content: "Enrollments and revenue for your courses",
+      content: "Enrollments, revenue and finish rate for your courses",
     },
   ];
 }
@@ -94,7 +99,7 @@ export default function InstructorAnalytics({
         <div>
           <h1 className="text-3xl font-bold">Analytics</h1>
           <p className="mt-1 text-muted-foreground">
-            Enrollments and revenue across all your courses
+            Enrollments, revenue and finish rate across all your courses
           </p>
         </div>
         {analytics.courses.length > 0 && <RangePicker range={range} />}
@@ -141,6 +146,9 @@ export default function InstructorAnalytics({
                     </th>
                     <th className={cn(headerCell, "text-right")}>Revenue</th>
                     <th className={cn(headerCell, "text-right")}>
+                      Finish rate (all time)
+                    </th>
+                    <th className={cn(headerCell, "text-right")}>
                       Unclaimed seats (all time)
                     </th>
                   </tr>
@@ -167,6 +175,20 @@ export default function InstructorAnalytics({
                       </td>
                       <td className={numberCell}>
                         {formatRevenue(course.revenue)}
+                      </td>
+                      <td className={cn(numberCell, "whitespace-nowrap")}>
+                        {formatRate(course.finishRate.rate)}
+                        {course.finishRate.rate !== null && (
+                          <span className="text-muted-foreground">
+                            {" "}
+                            (
+                            {formatCounts(
+                              course.finishRate.completed,
+                              course.finishRate.enrolled
+                            )}
+                            )
+                          </span>
+                        )}
                       </td>
                       <td className={numberCell}>
                         {course.unclaimedSeats.toLocaleString("en-US")}
