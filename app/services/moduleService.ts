@@ -1,6 +1,7 @@
 import { eq, and, sql, gt, lt, gte, lte, ne } from "drizzle-orm";
 import { db } from "~/db";
 import { modules, lessons } from "~/db/schema";
+import { completeStudentsAtMark } from "./completionService";
 
 // ─── Module Service ───
 // Handles module CRUD and reordering within courses.
@@ -62,10 +63,23 @@ export function updateModuleTitle(id: number, title: string) {
     .get();
 }
 
+/**
+ * Deletes a module with its lessons and completes the students who reach the
+ * course's completion mark without them.
+ */
 export function deleteModule(id: number) {
-  // Delete all lessons in this module first
-  db.delete(lessons).where(eq(lessons.moduleId, id)).run();
-  return db.delete(modules).where(eq(modules.id, id)).returning().get();
+  return db.transaction(() => {
+    // Delete all lessons in this module first
+    db.delete(lessons).where(eq(lessons.moduleId, id)).run();
+    const deleted = db
+      .delete(modules)
+      .where(eq(modules.id, id))
+      .returning()
+      .get();
+    if (deleted) completeStudentsAtMark(deleted.courseId);
+
+    return deleted;
+  });
 }
 
 export function getModuleCount(courseId: number) {

@@ -124,6 +124,7 @@ export function getCourseWithDetails(id: number) {
       coverImageUrl: courses.coverImageUrl,
       price: courses.price,
       pppEnabled: courses.pppEnabled,
+      completionMark: courses.completionMark,
       createdAt: courses.createdAt,
       updatedAt: courses.updatedAt,
       instructorName: users.name,

@@ -15,6 +15,13 @@ import { markEnrollmentComplete } from "./enrollmentService";
 // completion mark, the percentage of its lessons they must complete.
 // Uses positional parameters (project convention).
 
+export const INVALID_COMPLETION_MARK =
+  "Completion mark must be a whole number from 1 to 100.";
+
+export function isValidCompletionMark(mark: number) {
+  return Number.isInteger(mark) && mark >= 1 && mark <= 100;
+}
+
 // Compares exact values. calculateProgress rounds, so it can't be used here.
 function reachesMark(
   completedLessons: number,
@@ -142,4 +149,100 @@ function findDateMarkWasReached(userId: number, courseId: number) {
     reachesMark(index + 1, course.totalLessons, course.completionMark)
   );
   return reachedBy?.completedAt ?? null;
+}
+
+/** Counts the students that changing the mark to this value would complete. */
+export function countStudentsNewMarkCompletes(
+  courseId: number,
+  completionMark: number
+) {
+  // Only lowering the mark completes students.
+  const course = getCourseMark(courseId);
+  if (!course || completionMark >= course.completionMark) return 0;
+  return findUnfinishedStudentsAtMark(courseId, completionMark).length;
+}
+
+/**
+ * Changes a course's completion mark. Lowering it completes the unfinished
+ * students who reach the new mark, dated now. Completions are permanent, so
+ * nothing is saved unless the caller confirms exactly how many there will be.
+ */
+export function updateCompletionMark(
+  courseId: number,
+  completionMark: number,
+  confirmedStudentCount: number | null
+) {
+  if (!isValidCompletionMark(completionMark)) {
+    throw new Error(INVALID_COMPLETION_MARK);
+  }
+
+  return db.transaction(() => {
+    const studentCount = countStudentsNewMarkCompletes(
+      courseId,
+      completionMark
+    );
+    if (studentCount > 0 && studentCount !== confirmedStudentCount) {
+      return { saved: false, studentCount };
+    }
+
+    db.update(courses)
+      .set({ completionMark, updatedAt: new Date().toISOString() })
+      .where(eq(courses.id, courseId))
+      .run();
+    if (studentCount > 0) completeStudentsAtMark(courseId);
+
+    return { saved: true, studentCount };
+  });
+}
+
+/**
+ * Completes the course's unfinished students who reach its mark, dated now.
+ * Call it after a change that lets students qualify without completing a
+ * lesson, inside the same transaction.
+ */
+export function completeStudentsAtMark(courseId: number) {
+  const course = getCourseMark(courseId);
+  if (!course) return;
+
+  const completedAt = new Date().toISOString();
+  const students = findUnfinishedStudentsAtMark(
+    courseId,
+    course.completionMark
+  );
+  for (const { userId } of students) {
+    markEnrollmentComplete(userId, courseId, completedAt);
+  }
+}
+
+// One row per student, however many enrollment or progress rows they have.
+function findUnfinishedStudentsAtMark(
+  courseId: number,
+  completionMark: number
+) {
+  const course = getCourseMark(courseId);
+  if (!course) return [];
+
+  return db
+    .select({
+      userId: enrollments.userId,
+      completedLessons: sql<number>`count(distinct ${lessonProgress.lessonId})`,
+    })
+    .from(enrollments)
+    .innerJoin(modules, eq(modules.courseId, enrollments.courseId))
+    .innerJoin(lessons, eq(lessons.moduleId, modules.id))
+    .innerJoin(
+      lessonProgress,
+      and(
+        eq(lessonProgress.lessonId, lessons.id),
+        eq(lessonProgress.userId, enrollments.userId),
+        eq(lessonProgress.status, LessonProgressStatus.Completed)
+      )
+    )
+    .where(eq(enrollments.courseId, courseId))
+    .groupBy(enrollments.userId)
+    .having(sql`count(${enrollments.completedAt}) = 0`)
+    .all()
+    .filter((student) =>
+      reachesMark(student.completedLessons, course.totalLessons, completionMark)
+    );
 }

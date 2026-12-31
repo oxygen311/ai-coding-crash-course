@@ -33,6 +33,11 @@ import {
   reorderLessons,
   moveLessonToModule,
 } from "~/services/lessonService";
+import {
+  INVALID_COMPLETION_MARK,
+  isValidCompletionMark,
+  updateCompletionMark,
+} from "~/services/completionService";
 import { getEnrollmentCountForCourse, getCourseEnrolledStudents } from "~/services/enrollmentService";
 import { calculateProgress } from "~/services/progressService";
 import { getQuizByLessonId, getBestAttempt } from "~/services/quizService";
@@ -44,6 +49,7 @@ import { MonacoMarkdownEditor } from "~/components/monaco-markdown-editor";
 import { Card, CardContent, CardHeader } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
+import { Label } from "~/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -85,6 +91,18 @@ const courseEditorActionSchema = z.discriminatedUnion("intent", [
   z.object({ intent: z.literal("update-status"), status: z.nativeEnum(CourseStatus) }),
   z.object({ intent: z.literal("update-price"), price: z.string() }),
   z.object({ intent: z.literal("update-ppp-enabled"), pppEnabled: z.string() }),
+  z.object({
+    intent: z.literal("update-completion-mark"),
+    // Digits only: coercing would turn a blank into 0 and accept "1e1".
+    completionMark: z
+      .string({ message: INVALID_COMPLETION_MARK })
+      .trim()
+      .regex(/^\d+$/, INVALID_COMPLETION_MARK)
+      .transform(Number)
+      .refine(isValidCompletionMark, INVALID_COMPLETION_MARK),
+    // The number of students the instructor was warned about, once confirmed.
+    confirmedStudentCount: z.coerce.number().int().optional(),
+  }),
   z.object({ intent: z.literal("add-module"), title: z.string().trim().min(1, "Module title cannot be empty.") }),
   z.object({ intent: z.literal("rename-module"), moduleId: z.coerce.number().int(), title: z.string().trim().min(1, "Module title cannot be empty.") }),
   z.object({ intent: z.literal("delete-module"), moduleId: z.coerce.number().int() }),
@@ -253,6 +271,19 @@ export async function action({ params, request }: Route.ActionArgs) {
     const pppEnabled = parsed.data.pppEnabled === "true";
     updateCoursePppEnabled(courseId, pppEnabled);
     return { success: true, field: "ppp-enabled" };
+  }
+
+  if (intent === "update-completion-mark") {
+    const { completionMark, confirmedStudentCount } = parsed.data;
+    const { saved, studentCount } = updateCompletionMark(
+      courseId,
+      completionMark,
+      confirmedStudentCount ?? null
+    );
+    if (!saved) {
+      return data({ needsConfirmation: { completionMark, studentCount } }, { status: 409 });
+    }
+    return { success: true, field: "completion-mark", studentCount };
   }
 
   if (intent === "add-module") {
@@ -969,6 +1000,130 @@ function AddLessonForm({ moduleId }: { moduleId: number }) {
   );
 }
 
+function formatStudentCount(count: number) {
+  return `${count} ${count === 1 ? "student" : "students"}`;
+}
+
+function CompletionMarkCard({ value }: { value: number }) {
+  const [editValue, setEditValue] = useState(String(value));
+  const [warning, setWarning] = useState<{
+    completionMark: number;
+    studentCount: number;
+  } | null>(null);
+  const fetcher = useFetcher();
+  const isSaving = fetcher.state !== "idle";
+
+  useEffect(() => {
+    if (fetcher.state !== "idle" || !fetcher.data) return;
+
+    setWarning(fetcher.data.needsConfirmation ?? null);
+    if (fetcher.data.success) {
+      const { studentCount } = fetcher.data;
+      toast.success(
+        studentCount > 0
+          ? `Completion mark saved. ${formatStudentCount(studentCount)} completed.`
+          : "Completion mark saved."
+      );
+    }
+    if (fetcher.data.error) {
+      toast.error(fetcher.data.error);
+    }
+  }, [fetcher.state, fetcher.data]);
+
+  useEffect(() => {
+    setEditValue(String(value));
+  }, [value]);
+
+  return (
+    <Card>
+      <CardHeader>
+        <h2 className="text-lg font-semibold">Completion</h2>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {/* noValidate: the server explains what is wrong with the value */}
+        <form
+          noValidate
+          className="flex items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            fetcher.submit(
+              { intent: "update-completion-mark", completionMark: editValue },
+              { method: "post" }
+            );
+          }}
+        >
+          <Label htmlFor="completion-mark">Completion mark:</Label>
+          <Input
+            id="completion-mark"
+            type="number"
+            min="1"
+            max="100"
+            step="1"
+            value={editValue}
+            readOnly={isSaving}
+            onChange={(e) => {
+              setEditValue(e.target.value);
+              // The warning only covers the value it was given for.
+              setWarning(null);
+            }}
+            className="w-20"
+          />
+          <span className="text-sm text-muted-foreground">%</span>
+          <Button
+            type="submit"
+            size="sm"
+            disabled={isSaving || warning !== null || editValue === String(value)}
+          >
+            <Save className="mr-1.5 size-4" />
+            {isSaving ? "Saving..." : "Save"}
+          </Button>
+        </form>
+        <p className="text-xs text-muted-foreground">
+          The percentage of lessons a student must complete to finish the
+          course. Students who have finished stay finished if you raise it.
+        </p>
+        {warning && (
+          <div role="alert" className="flex flex-wrap items-center gap-2">
+            <span className="text-sm text-destructive">
+              Lowering the mark to {warning.completionMark}% will complete the
+              course for {formatStudentCount(warning.studentCount)}. This can't
+              be undone.
+            </span>
+            <Button
+              variant="destructive"
+              size="sm"
+              disabled={isSaving}
+              onClick={() =>
+                fetcher.submit(
+                  {
+                    intent: "update-completion-mark",
+                    completionMark: String(warning.completionMark),
+                    confirmedStudentCount: String(warning.studentCount),
+                  },
+                  { method: "post" }
+                )
+              }
+            >
+              Confirm
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={isSaving}
+              onClick={() => {
+                setWarning(null);
+                setEditValue(String(value));
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 function statusBadgeColor(status: string) {
   switch (status) {
     case CourseStatus.Published:
@@ -1469,6 +1624,8 @@ export default function InstructorCourseEditor({
                 </div>
               </CardContent>
             </Card>
+
+            <CompletionMarkCard key={course.id} value={course.completionMark} />
 
             <Card>
               <CardHeader>

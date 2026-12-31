@@ -13,13 +13,19 @@ vi.mock("~/db", () => ({
 }));
 
 // Import after mock so the module picks up our test db
-import { backfillCourseCompletions } from "./completionService";
-import { createCourse } from "./courseService";
+import {
+  backfillCourseCompletions,
+  countStudentsNewMarkCompletes,
+  updateCompletionMark,
+} from "./completionService";
+import { createCourse, getCourseById } from "./courseService";
 import {
   enrollUser,
   findEnrollment,
   markEnrollmentComplete,
 } from "./enrollmentService";
+import { deleteLesson } from "./lessonService";
+import { deleteModule } from "./moduleService";
 import {
   calculateProgress,
   getCompletedLessonCount,
@@ -58,16 +64,38 @@ function completionDate() {
 
 // Inserts a completed progress row directly, bypassing markLessonComplete, as if
 // it was recorded before course completion existed.
-function insertCompleted(lessonId: number, completedAt: string) {
+function insertCompleted(
+  lessonId: number,
+  completedAt: string,
+  userId = base.user.id
+) {
   testDb
     .insert(schema.lessonProgress)
     .values({
-      userId: base.user.id,
+      userId,
       lessonId,
       status: schema.LessonProgressStatus.Completed,
       completedAt,
     })
     .run();
+}
+
+// Enrolls a new student who has completed the given lessons but not the course.
+function addStudent(email: string, completedLessons: { id: number }[]) {
+  const student = testDb
+    .insert(schema.users)
+    .values({ name: email, email, role: schema.UserRole.Student })
+    .returning()
+    .get();
+  enrollUser(student.id, base.course.id, false, false);
+  for (const lesson of completedLessons) {
+    insertCompleted(lesson.id, "2026-01-01T00:00:00.000Z", student.id);
+  }
+  return student;
+}
+
+function completionDateOf(student: { id: number }) {
+  return findEnrollment(student.id, base.course.id)!.completedAt;
 }
 
 describe("completionService", () => {
@@ -252,6 +280,174 @@ describe("completionService", () => {
       expect(backfillCourseCompletions()).toBe(1);
       expect(backfillCourseCompletions()).toBe(0);
       expect(completionDate()).toBe("2026-01-01T00:00:00.000Z");
+    });
+  });
+
+  describe("updateCompletionMark", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime("2026-03-01T00:00:00.000Z");
+    });
+
+    it("completes unfinished students who reach a lowered mark, dated at the change", () => {
+      const lessons = addLessons(4);
+      const reaches = addStudent("a@example.com", lessons.slice(0, 2));
+      const below = addStudent("b@example.com", lessons.slice(0, 1));
+
+      expect(updateCompletionMark(base.course.id, 50, 1)).toEqual({
+        saved: true,
+        studentCount: 1,
+      });
+
+      expect(getCourseById(base.course.id)!.completionMark).toBe(50);
+      expect(completionDateOf(reaches)).toBe("2026-03-01T00:00:00.000Z");
+      expect(completionDateOf(below)).toBeNull();
+    });
+
+    it("completes nobody and removes no completion when the mark is raised", () => {
+      const lessons = addLessons(4);
+      const finished = addStudent("a@example.com", lessons);
+      markEnrollmentComplete(
+        finished.id,
+        base.course.id,
+        "2026-02-01T00:00:00.000Z"
+      );
+      // Everything done but never recorded, e.g. after re-enrolling.
+      const unrecorded = addStudent("b@example.com", lessons);
+
+      expect(updateCompletionMark(base.course.id, 100, null)).toEqual({
+        saved: true,
+        studentCount: 0,
+      });
+
+      expect(getCourseById(base.course.id)!.completionMark).toBe(100);
+      expect(completionDateOf(finished)).toBe("2026-02-01T00:00:00.000Z");
+      expect(completionDateOf(unrecorded)).toBeNull();
+    });
+
+    it("changes nothing and says how many students it would complete until confirmed", () => {
+      const lessons = addLessons(4);
+      const student = addStudent("a@example.com", lessons.slice(0, 2));
+      addStudent("b@example.com", lessons.slice(0, 3));
+
+      expect(updateCompletionMark(base.course.id, 50, null)).toEqual({
+        saved: false,
+        studentCount: 2,
+      });
+
+      expect(getCourseById(base.course.id)!.completionMark).toBe(80);
+      expect(completionDateOf(student)).toBeNull();
+    });
+
+    it("asks again when the confirmed number is no longer right", () => {
+      const lessons = addLessons(4);
+      const student = addStudent("a@example.com", lessons.slice(0, 2));
+      addStudent("b@example.com", lessons.slice(0, 2));
+
+      expect(updateCompletionMark(base.course.id, 50, 1)).toEqual({
+        saved: false,
+        studentCount: 2,
+      });
+
+      expect(getCourseById(base.course.id)!.completionMark).toBe(80);
+      expect(completionDateOf(student)).toBeNull();
+    });
+
+    it("saves a lower mark straight away when it completes nobody", () => {
+      const lessons = addLessons(4);
+      addStudent("a@example.com", lessons.slice(0, 1));
+
+      expect(updateCompletionMark(base.course.id, 50, null)).toEqual({
+        saved: true,
+        studentCount: 0,
+      });
+
+      expect(getCourseById(base.course.id)!.completionMark).toBe(50);
+    });
+
+    it.each([0, 101, -5, 79.5, NaN])("rejects %s as a mark", (mark) => {
+      expect(() => updateCompletionMark(base.course.id, mark, null)).toThrow(
+        "Completion mark must be a whole number from 1 to 100."
+      );
+
+      expect(getCourseById(base.course.id)!.completionMark).toBe(80);
+    });
+
+    it.each([1, 100])("accepts %s as a mark", (mark) => {
+      updateCompletionMark(base.course.id, mark, null);
+
+      expect(getCourseById(base.course.id)!.completionMark).toBe(mark);
+    });
+  });
+
+  describe("countStudentsNewMarkCompletes", () => {
+    it("counts each unfinished student once, whatever duplicate rows they have", () => {
+      const lessons = addLessons(4);
+      const reaches = addStudent("a@example.com", lessons.slice(0, 2));
+      enrollUser(reaches.id, base.course.id, false, true);
+      insertCompleted(lessons[0].id, "2026-01-02T00:00:00.000Z", reaches.id);
+
+      // One lesson recorded twice is still one of four.
+      const below = addStudent("b@example.com", lessons.slice(0, 1));
+      insertCompleted(lessons[0].id, "2026-01-02T00:00:00.000Z", below.id);
+
+      // Already finished, through one of two enrollments.
+      const finished = addStudent("c@example.com", lessons);
+      markEnrollmentComplete(finished.id, base.course.id);
+      enrollUser(finished.id, base.course.id, false, true);
+
+      expect(countStudentsNewMarkCompletes(base.course.id, 50)).toBe(1);
+    });
+  });
+
+  describe("deleting lessons and modules", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime("2026-03-01T00:00:00.000Z");
+    });
+
+    it("completes students who reach the mark once a lesson is deleted, dated at the deletion", () => {
+      const lessons = addLessons(5);
+      const reaches = addStudent("a@example.com", lessons.slice(0, 3));
+      insertCompleted(lessons[0].id, "2026-01-02T00:00:00.000Z", reaches.id);
+      const below = addStudent("b@example.com", lessons.slice(0, 2));
+      insertCompleted(lessons[0].id, "2026-01-02T00:00:00.000Z", below.id);
+      const finished = addStudent("c@example.com", lessons.slice(0, 4));
+      markEnrollmentComplete(
+        finished.id,
+        base.course.id,
+        "2026-02-01T00:00:00.000Z"
+      );
+      setMark(75);
+
+      deleteLesson(lessons[4].id);
+
+      expect(completionDateOf(reaches)).toBe("2026-03-01T00:00:00.000Z");
+      expect(completionDateOf(below)).toBeNull();
+      expect(completionDateOf(finished)).toBe("2026-02-01T00:00:00.000Z");
+    });
+
+    it("completes students who reach the mark once a module is deleted, dated at the deletion", () => {
+      const kept = addLessons(4);
+      const removed = addLessons(2);
+      const reaches = addStudent("a@example.com", kept);
+      const below = addStudent("b@example.com", kept.slice(0, 3));
+
+      deleteModule(removed[0].moduleId);
+
+      expect(completionDateOf(reaches)).toBe("2026-03-01T00:00:00.000Z");
+      expect(completionDateOf(below)).toBeNull();
+    });
+
+    it("completes nobody when the course is left with no lessons", () => {
+      const [lesson] = addLessons(1);
+      const student = addStudent("a@example.com", []);
+
+      deleteLesson(lesson.id);
+      expect(completionDateOf(student)).toBeNull();
+
+      deleteModule(lesson.moduleId);
+      expect(completionDateOf(student)).toBeNull();
     });
   });
 });

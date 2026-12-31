@@ -1,6 +1,7 @@
 import { eq, and, sql, gt, lt, gte, lte } from "drizzle-orm";
 import { db } from "~/db";
-import { lessons } from "~/db/schema";
+import { lessons, modules } from "~/db/schema";
+import { completeStudentsAtMark } from "./completionService";
 
 // ─── Lesson Service ───
 // Handles lesson CRUD and reordering within modules.
@@ -103,8 +104,28 @@ export function updateLessonContent(id: number, content: string) {
     .get();
 }
 
+/**
+ * Deletes a lesson and completes the students who reach the course's
+ * completion mark without it.
+ */
 export function deleteLesson(id: number) {
-  return db.delete(lessons).where(eq(lessons.id, id)).returning().get();
+  return db.transaction(() => {
+    const deleted = db
+      .delete(lessons)
+      .where(eq(lessons.id, id))
+      .returning()
+      .get();
+    if (!deleted) return undefined;
+
+    const mod = db
+      .select({ courseId: modules.courseId })
+      .from(modules)
+      .where(eq(modules.id, deleted.moduleId))
+      .get();
+    if (mod) completeStudentsAtMark(mod.courseId);
+
+    return deleted;
+  });
 }
 
 // ─── Reordering ───
