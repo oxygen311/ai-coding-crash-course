@@ -14,7 +14,7 @@ import {
 } from "drizzle-orm";
 import { db } from "~/db";
 import { coupons, courses, enrollments, purchases } from "~/db/schema";
-import type { AnalyticsRange } from "~/lib/analytics";
+import { ANALYTICS_BUCKETS, type AnalyticsRange } from "~/lib/analytics";
 
 // ─── Analytics Service ───
 // Enrolment and revenue figures for one course, or for all of an instructor's.
@@ -70,14 +70,15 @@ function bucketStarts(
   from: string,
   now: Date
 ): string[] {
+  const bucket = ANALYTICS_BUCKETS[range];
   const starts: string[] = [];
   const cursor = new Date(from);
 
   while (cursor <= now) {
     starts.push(cursor.toISOString().slice(0, 10));
-    if (range === "30d") {
+    if (bucket === "day") {
       cursor.setUTCDate(cursor.getUTCDate() + 1);
-    } else if (range === "90d") {
+    } else if (bucket === "week") {
       const daysSinceMonday = (cursor.getUTCDay() + 6) % 7;
       cursor.setUTCDate(cursor.getUTCDate() + 7 - daysSinceMonday);
     } else {
@@ -94,13 +95,13 @@ function bucketOf(
   range: AnalyticsRange,
   from: string
 ) {
-  switch (range) {
-    case "30d":
+  switch (ANALYTICS_BUCKETS[range]) {
+    case "day":
       return sql<string>`substr(${column}, 1, 10)`;
-    case "90d":
+    case "week":
       // Forward to Sunday, then back to that week's Monday.
       return sql<string>`max(date(substr(${column}, 1, 10), 'weekday 0', '-6 days'), ${from.slice(0, 10)})`;
-    default:
+    case "month":
       return sql<string>`substr(${column}, 1, 7) || '-01'`;
   }
 }

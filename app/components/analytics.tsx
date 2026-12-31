@@ -13,6 +13,7 @@ import {
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader } from "~/components/ui/card";
 import {
+  ANALYTICS_BUCKETS,
   ANALYTICS_RANGE_LABELS,
   ANALYTICS_RANGES,
   formatBucket,
@@ -108,7 +109,7 @@ function TrendChart({
 }) {
   const titleId = useId();
   const isEmpty = trend.every((point) => point[dataKey] === 0);
-  const interval = range === "30d" ? "day" : range === "90d" ? "week" : "month";
+  const interval = ANALYTICS_BUCKETS[range];
   const tick = { fill: "var(--muted-foreground)", fontSize: 12 };
 
   return (
@@ -155,7 +156,7 @@ function TrendChart({
                 }}
                 itemStyle={{ color: "var(--popover-foreground)" }}
                 labelFormatter={(start) =>
-                  range === "90d"
+                  interval === "week"
                     ? `Week from ${formatBucket(String(start), range)}`
                     : formatBucket(String(start), range)
                 }

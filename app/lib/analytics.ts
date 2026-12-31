@@ -15,6 +15,17 @@ export const ANALYTICS_RANGE_LABELS: Record<AnalyticsRange, string> = {
   all: "All time",
 };
 
+/** How each range is divided up in charts. */
+export const ANALYTICS_BUCKETS: Record<
+  AnalyticsRange,
+  "day" | "week" | "month"
+> = {
+  "30d": "day",
+  "90d": "week",
+  "12m": "month",
+  all: "month",
+};
+
 /** The `range` search parameter. Missing or invalid values become 30 days. */
 export function parseAnalyticsRange(value: string | null): AnalyticsRange {
   return z.enum(ANALYTICS_RANGES).catch("30d").parse(value);
@@ -57,6 +68,6 @@ const monthFormat = new Intl.DateTimeFormat("en-US", {
 
 /** Label for the bucket starting on a YYYY-MM-DD day: "Jul 15" or "Jul 2026". */
 export function formatBucket(start: string, range: AnalyticsRange): string {
-  const isMonth = range === "12m" || range === "all";
-  return (isMonth ? monthFormat : dayFormat).format(new Date(start));
+  const format = ANALYTICS_BUCKETS[range] === "month" ? monthFormat : dayFormat;
+  return format.format(new Date(start));
 }
