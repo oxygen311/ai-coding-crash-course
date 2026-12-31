@@ -1,0 +1,1 @@
+ALTER TABLE `courses` ADD `completion_mark` integer DEFAULT 80 NOT NULL;

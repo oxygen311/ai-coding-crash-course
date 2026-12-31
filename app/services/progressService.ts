@@ -8,6 +8,7 @@ import {
   enrollments,
   LessonProgressStatus,
 } from "~/db/schema";
+import { recordCompletionIfReached } from "./completionService";
 
 // ─── Progress Service ───
 // Handles lesson completion tracking and course progress calculation.
@@ -55,16 +56,30 @@ export function getLessonProgressForCourse(userId: number, courseId: number) {
     .all();
 }
 
+/**
+ * Marks a lesson complete and, when that takes the student to the course's
+ * completion mark, records the course as completed too.
+ */
 export function markLessonComplete(userId: number, lessonId: number) {
+  return db.transaction(() => {
+    const completedAt = new Date().toISOString();
+    const progress = saveCompletedLesson(userId, lessonId, completedAt);
+    recordCompletionIfReached(userId, lessonId, completedAt);
+    return progress;
+  });
+}
+
+function saveCompletedLesson(
+  userId: number,
+  lessonId: number,
+  completedAt: string
+) {
   const existing = getLessonProgress(userId, lessonId);
 
   if (existing) {
     return db
       .update(lessonProgress)
-      .set({
-        status: LessonProgressStatus.Completed,
-        completedAt: new Date().toISOString(),
-      })
+      .set({ status: LessonProgressStatus.Completed, completedAt })
       .where(eq(lessonProgress.id, existing.id))
       .returning()
       .get();
@@ -76,7 +91,7 @@ export function markLessonComplete(userId: number, lessonId: number) {
       userId,
       lessonId,
       status: LessonProgressStatus.Completed,
-      completedAt: new Date().toISOString(),
+      completedAt,
     })
     .returning()
     .get();
@@ -188,7 +203,7 @@ export function calculateProgress(
   }
 
   const completedCount = db
-    .select({ count: sql<number>`count(*)` })
+    .select({ count: sql<number>`count(distinct ${lessonProgress.lessonId})` })
     .from(lessonProgress)
     .where(
       and(
@@ -207,7 +222,7 @@ export function getCompletedLessonCount(userId: number, courseId: number) {
   if (lessonIds.length === 0) return 0;
 
   const result = db
-    .select({ count: sql<number>`count(*)` })
+    .select({ count: sql<number>`count(distinct ${lessonProgress.lessonId})` })
     .from(lessonProgress)
     .where(
       and(

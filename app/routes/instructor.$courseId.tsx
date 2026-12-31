@@ -1616,7 +1616,7 @@ export default function InstructorCourseEditor({
                             <td className="px-4 py-3">
                               {student.completedAt ? (
                                 <span className="inline-flex items-center rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-medium text-green-800 dark:bg-green-900/30 dark:text-green-400">
-                                  Completed
+                                  Completed · {student.progress}%
                                 </span>
                               ) : student.progress > 0 ? (
                                 <span className="inline-flex items-center rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-medium text-blue-800 dark:bg-blue-900/30 dark:text-blue-400">

@@ -12,6 +12,7 @@ import {
   QuestionType,
   TeamMemberRole,
 } from "../app/db/schema";
+import { backfillCourseCompletions } from "../app/services/completionService";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -231,6 +232,7 @@ By the end of this course, you'll understand why TypeScript has become the defau
       instructorId: instructor1.id,
       categoryId: catBySlug["programming"].id,
       status: CourseStatus.Published,
+      completionMark: 80,
       coverImageUrl: "/images/course-typescript.svg",
       price: 4999,
       createdAt: daysAgo(90),
@@ -692,6 +694,7 @@ Every lesson is focused and practical. No 45-minute lectures where 40 minutes ar
       instructorId: instructor2.id,
       categoryId: catBySlug["programming"].id,
       status: CourseStatus.Published,
+      completionMark: 80,
       coverImageUrl: "/images/course-nodejs.svg",
       price: 5999,
       createdAt: daysAgo(75),
@@ -1380,11 +1383,12 @@ You've completed the Building REST APIs course. You now have the skills to build
 
   // ─── Enrollments ───
   // Varied enrollment patterns:
-  // - Emma: enrolled in both courses (nearly complete in course 1, mid-way in course 2)
-  // - James: enrolled in course 1 only (completed)
+  // - Emma: enrolled in both courses (completed course 1 with lessons left, mid-way in course 2)
+  // - James: enrolled in course 1 only (completed, every lesson done)
   // - Olivia: enrolled in both courses (just started course 1, mid-way in course 2)
   // - Liam: enrolled in course 2 only (just started, abandoned)
   // - Sophia: enrolled in course 1 only (recently enrolled, barely started)
+  // Completion dates are derived from lesson progress further down.
 
   db.insert(schema.enrollments)
     .values([
@@ -1394,7 +1398,6 @@ You've completed the Building REST APIs course. You now have the skills to build
         userId: students[1].id,
         courseId: course1.id,
         enrolledAt: daysAgo(45),
-        completedAt: daysAgo(10),
       },
       { userId: students[2].id, courseId: course1.id, enrolledAt: daysAgo(35) },
       { userId: students[2].id, courseId: course2.id, enrolledAt: daysAgo(30) },
@@ -1617,7 +1620,7 @@ You've completed the Building REST APIs course. You now have the skills to build
       .run();
   }
 
-  // Emma (students[0]) — nearly complete in course 1 (17 of 19 lessons done)
+  // Emma (students[0]) — past the completion mark in course 1 (17 of 19 lessons done)
   for (let i = 0; i < 17; i++) {
     markComplete(students[0].id, course1LessonIds[i], 50 - i);
   }
@@ -1655,6 +1658,10 @@ You've completed the Building REST APIs course. You now have the skills to build
   markInProgress(students[4].id, course1LessonIds[1]);
 
   console.log("Created lesson progress records.");
+
+  // Record completions with the app's own rule, so seeded dates match progress.
+  const completionCount = backfillCourseCompletions();
+  console.log(`Recorded ${completionCount} course completions.`);
 
   // ─── Quiz Attempts ───
 

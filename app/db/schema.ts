@@ -76,6 +76,8 @@ export const courses = sqliteTable("courses", {
   pppEnabled: integer("ppp_enabled", { mode: "boolean" })
     .notNull()
     .default(true),
+  // Percentage of lessons (1-100) a student must complete to finish the course.
+  completionMark: integer("completion_mark").notNull().default(80),
   createdAt: text("created_at")
     .notNull()
     .$defaultFn(() => new Date().toISOString()),

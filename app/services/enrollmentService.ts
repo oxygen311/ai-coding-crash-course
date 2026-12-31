@@ -1,4 +1,4 @@
-import { eq, and, sql } from "drizzle-orm";
+import { eq, and, isNull, sql } from "drizzle-orm";
 import { db } from "~/db";
 import {
   enrollments,
@@ -110,12 +110,24 @@ export function unenrollUser(userId: number, courseId: number) {
     .get();
 }
 
-export function markEnrollmentComplete(userId: number, courseId: number) {
+/**
+ * Records a completion. Completions are permanent: an enrollment that already
+ * has a completion date is left alone, and undefined is returned.
+ */
+export function markEnrollmentComplete(
+  userId: number,
+  courseId: number,
+  completedAt: string = new Date().toISOString()
+) {
   return db
     .update(enrollments)
-    .set({ completedAt: new Date().toISOString() })
+    .set({ completedAt })
     .where(
-      and(eq(enrollments.userId, userId), eq(enrollments.courseId, courseId))
+      and(
+        eq(enrollments.userId, userId),
+        eq(enrollments.courseId, courseId),
+        isNull(enrollments.completedAt)
+      )
     )
     .returning()
     .get();

@@ -237,7 +237,8 @@ export default function Dashboard({ loaderData }: Route.ComponentProps) {
                       <div className="flex items-center gap-2 text-sm text-green-600">
                         <CheckCircle2 className="size-4" />
                         <span>
-                          Completed — {course.totalLessons} lessons
+                          Completed · {course.progress}% ({course.completedLessons} of{" "}
+                          {course.totalLessons} lessons)
                         </span>
                       </div>
                     </CardContent>
