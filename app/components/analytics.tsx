@@ -67,6 +67,33 @@ interface LessonFigures {
   isLargestFall: boolean;
 }
 
+/** A rate with the count behind it, e.g. "50% (2 of 4)", or "No data". */
+export function RateWithCounts({
+  rate,
+  part,
+  whole,
+}: {
+  rate: number | null;
+  part: number;
+  whole: number;
+}) {
+  if (rate === null) {
+    return (
+      <span className="font-normal text-muted-foreground">
+        {formatRate(rate)}
+      </span>
+    );
+  }
+  return (
+    <>
+      {formatRate(rate)}{" "}
+      <span className="font-normal text-muted-foreground">
+        ({formatCounts(part, whole)})
+      </span>
+    </>
+  );
+}
+
 export function RangePicker({ range }: { range: AnalyticsRange }) {
   return (
     <nav
@@ -302,13 +329,12 @@ export function QuizResults({ quizzes }: { quizzes: QuizFigures[] }) {
                       <dt className="text-xs text-muted-foreground">
                         Pass rate
                       </dt>
-                      <dd>
-                        <span className="font-medium">
-                          {formatRate(quiz.passRate)}
-                        </span>{" "}
-                        <span className="text-muted-foreground">
-                          ({formatCounts(quiz.passed, quiz.attempted)})
-                        </span>
+                      <dd className="font-medium">
+                        <RateWithCounts
+                          rate={quiz.passRate}
+                          part={quiz.passed}
+                          whole={quiz.attempted}
+                        />
                       </dd>
                     </div>
                     <div>
@@ -364,22 +390,12 @@ export function LessonDropOff({ lessons }: { lessons: LessonFigures[] }) {
                     <span className="min-w-0 wrap-anywhere">
                       {lesson.title}
                     </span>
-                    <span className="shrink-0 tabular-nums">
-                      <span
-                        className={
-                          lesson.rate === null
-                            ? "text-muted-foreground"
-                            : "font-medium"
-                        }
-                      >
-                        {formatRate(lesson.rate)}
-                      </span>
-                      {lesson.rate !== null && (
-                        <span className="text-muted-foreground">
-                          {" "}
-                          ({formatCounts(lesson.completed, lesson.eligible)})
-                        </span>
-                      )}
+                    <span className="shrink-0 font-medium tabular-nums">
+                      <RateWithCounts
+                        rate={lesson.rate}
+                        part={lesson.completed}
+                        whole={lesson.eligible}
+                      />
                     </span>
                   </div>
                   {lesson.rate !== null && (

@@ -6,17 +6,13 @@ import {
   AnalyticsFigures,
   NoEnrollmentsNotice,
   RangePicker,
+  RateWithCounts,
 } from "~/components/analytics";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader } from "~/components/ui/card";
 import { CourseStatus, UserRole } from "~/db/schema";
 import { requireInstructorOrAdmin } from "~/lib/access.server";
-import {
-  formatCounts,
-  formatRate,
-  formatRevenue,
-  parseAnalyticsRange,
-} from "~/lib/analytics";
+import { formatRevenue, parseAnalyticsRange } from "~/lib/analytics";
 import { cn } from "~/lib/utils";
 import { getInstructorAnalytics } from "~/services/analyticsService";
 
@@ -177,18 +173,11 @@ export default function InstructorAnalytics({
                         {formatRevenue(course.revenue)}
                       </td>
                       <td className={cn(numberCell, "whitespace-nowrap")}>
-                        {formatRate(course.finishRate.rate)}
-                        {course.finishRate.rate !== null && (
-                          <span className="text-muted-foreground">
-                            {" "}
-                            (
-                            {formatCounts(
-                              course.finishRate.completed,
-                              course.finishRate.enrolled
-                            )}
-                            )
-                          </span>
-                        )}
+                        <RateWithCounts
+                          rate={course.finishRate.rate}
+                          part={course.finishRate.completed}
+                          whole={course.finishRate.enrolled}
+                        />
                       </td>
                       <td className={numberCell}>
                         {course.unclaimedSeats.toLocaleString("en-US")}

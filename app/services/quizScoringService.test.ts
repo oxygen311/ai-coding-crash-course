@@ -13,6 +13,7 @@ vi.mock("~/db", () => ({
 
 // Import after mock so the module picks up our test db
 import { computeResult } from "./quizScoringService";
+import { getLatestAttempt } from "./quizService";
 
 /** Submits a new attempt with `correct` of `total` questions right. */
 function attempt(passingScore: number, correct: number, total: number) {
@@ -55,7 +56,10 @@ function attempt(passingScore: number, correct: number, total: number) {
     answers[question.id] = position <= correct ? right.id : wrong.id;
   }
 
-  return computeResult(base.user.id, quiz.id, answers);
+  return {
+    result: computeResult(base.user.id, quiz.id, answers),
+    stored: getLatestAttempt(base.user.id, quiz.id),
+  };
 }
 
 beforeEach(() => {
@@ -73,14 +77,14 @@ describe("computeResult", () => {
   ])(
     "%s a score %s",
     (_verdict, _score, passingScore, correct, total, passed) => {
-      expect(attempt(passingScore, correct, total)).toMatchObject({
+      const { result, stored } = attempt(passingScore, correct, total);
+
+      expect(result).toMatchObject({
         totalCorrect: correct,
         totalQuestions: total,
         passed,
       });
-      expect(testDb.select().from(schema.quizAttempts).all()).toMatchObject([
-        { passed },
-      ]);
+      expect(stored).toMatchObject({ passed });
     }
   );
 });

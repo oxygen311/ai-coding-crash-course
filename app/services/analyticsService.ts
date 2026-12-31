@@ -137,7 +137,7 @@ const courseOrder = [
   asc(lessons.id),
 ];
 
-function rateOf(part: number, whole: number): number | null {
+function ratioOf(part: number, whole: number): number | null {
   return whole > 0 ? part / whole : null;
 }
 
@@ -270,7 +270,7 @@ function analyticsFor(courseFilter: SQL, range: AnalyticsRange, now: Date) {
   const finishRateOf = (rows: typeof finishedByCourse) => {
     const completed = rows.reduce((total, row) => total + row.completed, 0);
     const enrolled = rows.reduce((total, row) => total + row.enrolled, 0);
-    return { completed, enrolled, rate: rateOf(completed, enrolled) };
+    return { completed, enrolled, rate: ratioOf(completed, enrolled) };
   };
 
   return {
@@ -318,8 +318,8 @@ function quizFigures(courseId: number) {
     .all()
     .map(({ attempts, ...quiz }) => ({
       ...quiz,
-      passRate: rateOf(quiz.passed, quiz.attempted),
-      averageAttempts: rateOf(attempts, quiz.attempted),
+      passRate: ratioOf(quiz.passed, quiz.attempted),
+      averageAttempts: ratioOf(attempts, quiz.attempted),
     }));
 }
 
@@ -406,7 +406,7 @@ function lessonFigures(courseId: number) {
     .all()
     .map((lesson) => ({
       ...lesson,
-      rate: rateOf(lesson.completed, lesson.eligible),
+      rate: ratioOf(lesson.completed, lesson.eligible),
     }));
 
   return markLargestFalls(lessonRows);
