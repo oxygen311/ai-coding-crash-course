@@ -406,6 +406,19 @@ export async function action({ params, request }: Route.ActionArgs) {
   }
 
   if (intent === "mark-complete") {
+    const access = await requireContentAccess(request, course.id);
+    // Staff can view content without enrolling, but only enrolled students have
+    // progress to record.
+    if (!access.enrolled) {
+      throw data("You must be enrolled in this course.", { status: 403 });
+    }
+
+    const lesson = getLessonById(lessonId);
+    const mod = lesson && getModuleById(lesson.moduleId);
+    if (!mod || mod.courseId !== course.id) {
+      throw data("Lesson not found in this course", { status: 404 });
+    }
+
     markLessonComplete(currentUserId, lessonId);
     return { success: true };
   }
